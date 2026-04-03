@@ -1,7 +1,8 @@
 import os
 import json
 import asyncio
-from typing import Optional, List
+from pathlib import Path
+from typing import Optional, List, Dict
 
 import discord
 from discord.ext import commands
@@ -12,6 +13,7 @@ from dotenv import load_dotenv
 # Optional: welcome feature
 WELCOME_CHANNEL_ID = 1356730364566962454
 LETS_GET_STARTED_CHANNEL_ID = 1356730364566962455
+INTRODUCTIONS_CHANNEL_ID = 1433865371080986687
 
 # Payments system
 # If you set IDs, the bot will use them. If you leave them as 0, the bot will find by name.
@@ -36,16 +38,13 @@ AUTO_DELETE_DELAY_SECONDS = 5
 
 # Where to store simple bot state (panel message id, open tickets map)
 STATE_FILE = "rn_state.json"
+STATE_PATH = Path(STATE_FILE)
+WELCOME_MEDIA_PATH = Path("Welcome.gif")
 
 # ========================== MESSAGES ==========================
 WELCOME_MESSAGE = (
-    "**Welcome to the Rainbow Nutrients Affiliate Community**\n\n"
-    "**We are excited to have you here. Welcome to the team behind the "
-    "number one Hair Growth and Hair Care brand in the USA.**\n\n"
-    "**Next step: Head over to "
-    f"<#{LETS_GET_STARTED_CHANNEL_ID}> "
-    "to learn how to request your sample, explore content ideas, and access the tools "
-    "to kick off your Rainbow Nutrients journey.**"
+    "We are excited to have you here. Welcome to the team behind the number one "
+    "Hair Growth and Hair Care brand in the USA."
 )
 
 PAYMENTS_PANEL_MESSAGE = (
@@ -81,30 +80,66 @@ intents.messages = True
 bot = commands.Bot(command_prefix="!", intents=intents)
 
 # ========================== STATE ==========================
+def _default_state() -> dict:
+    return {
+        "payments_panel_message_id": 0,
+        "open_payment_ticket_by_user": {},
+        "payment_ticket_creator_by_channel": {},
+    }
+
+
+def _normalize_state(data: dict) -> dict:
+    state = _default_state()
+    state.update(data)
+
+    open_by_user = {
+        str(user_id): str(channel_id)
+        for user_id, channel_id in state.get("open_payment_ticket_by_user", {}).items()
+    }
+    creator_by_channel = {
+        str(channel_id): str(user_id)
+        for channel_id, user_id in state.get("payment_ticket_creator_by_channel", {}).items()
+    }
+
+    if not creator_by_channel:
+        creator_by_channel = {channel_id: user_id for user_id, channel_id in open_by_user.items()}
+
+    state["payments_panel_message_id"] = int(state.get("payments_panel_message_id") or 0)
+    state["open_payment_ticket_by_user"] = open_by_user
+    state["payment_ticket_creator_by_channel"] = creator_by_channel
+    return state
+
+
 def _load_state() -> dict:
-    if not os.path.exists(STATE_FILE):
-        return {"payments_panel_message_id": 0, "open_payment_ticket_by_user": {}}
+    if not STATE_PATH.exists():
+        return _default_state()
     try:
-        with open(STATE_FILE, "r", encoding="utf-8") as f:
+        with STATE_PATH.open("r", encoding="utf-8") as f:
             data = json.load(f)
-        if "payments_panel_message_id" not in data:
-            data["payments_panel_message_id"] = 0
-        if "open_payment_ticket_by_user" not in data:
-            data["open_payment_ticket_by_user"] = {}
-        return data
+        if not isinstance(data, dict):
+            return _default_state()
+        return _normalize_state(data)
     except Exception:
-        return {"payments_panel_message_id": 0, "open_payment_ticket_by_user": {}}
+        return _default_state()
 
 
 def _save_state(state: dict) -> None:
     try:
-        with open(STATE_FILE, "w", encoding="utf-8") as f:
-            json.dump(state, f, indent=2)
+        normalized_state = _normalize_state(state)
+        temp_path = STATE_PATH.with_suffix(f"{STATE_PATH.suffix}.tmp")
+        with temp_path.open("w", encoding="utf-8") as f:
+            json.dump(normalized_state, f, indent=2)
+        temp_path.replace(STATE_PATH)
     except Exception:
         pass
 
 
 STATE = _load_state()
+PAYMENTS_CATEGORY_NAME_LOWER = PAYMENTS_CATEGORY_NAME.lower()
+INSTRUCTIONS_CHANNEL_NAME_LOWER = INSTRUCTIONS_CHANNEL_NAME.lower()
+_channel_cache: Dict[int, discord.abc.GuildChannel] = {}
+_views_registered = False
+_payments_group_registered = False
 
 # ========================== HELPERS ==========================
 def is_staff_member(member: discord.Member) -> bool:
@@ -132,44 +167,59 @@ async def log_payment_event(guild: discord.Guild, text: str) -> None:
             pass
 
 
+def _get_cached_channel(guild: discord.Guild, channel_id: int) -> Optional[discord.abc.GuildChannel]:
+    channel = _channel_cache.get(channel_id)
+    if channel is not None and channel.guild.id == guild.id:
+        return channel
+    channel = guild.get_channel(channel_id)
+    if channel is not None:
+        _channel_cache[channel_id] = channel
+    return channel
+
+
+async def _fetch_and_cache_channel(channel_id: int) -> Optional[discord.abc.GuildChannel]:
+    try:
+        channel = await bot.fetch_channel(channel_id)
+    except Exception:
+        return None
+    _channel_cache[channel_id] = channel
+    return channel
+
+
 async def get_payments_category(guild: discord.Guild) -> Optional[discord.CategoryChannel]:
     if PAYMENTS_CATEGORY_ID:
-        cat = guild.get_channel(PAYMENTS_CATEGORY_ID)
+        cat = _get_cached_channel(guild, PAYMENTS_CATEGORY_ID)
         if isinstance(cat, discord.CategoryChannel):
             return cat
-        try:
-            fetched = await bot.fetch_channel(PAYMENTS_CATEGORY_ID)
-            if isinstance(fetched, discord.CategoryChannel):
-                return fetched
-        except Exception:
-            return None
+        fetched = await _fetch_and_cache_channel(PAYMENTS_CATEGORY_ID)
+        if isinstance(fetched, discord.CategoryChannel):
+            return fetched
+        return None
 
     for c in guild.categories:
-        if c.name.lower() == PAYMENTS_CATEGORY_NAME.lower():
+        if c.name.lower() == PAYMENTS_CATEGORY_NAME_LOWER:
             return c
     return None
 
 
 async def get_instructions_channel(guild: discord.Guild) -> Optional[discord.TextChannel]:
     if INSTRUCTIONS_CHANNEL_ID:
-        ch = guild.get_channel(INSTRUCTIONS_CHANNEL_ID)
+        ch = _get_cached_channel(guild, INSTRUCTIONS_CHANNEL_ID)
         if isinstance(ch, discord.TextChannel):
             return ch
-        try:
-            fetched = await bot.fetch_channel(INSTRUCTIONS_CHANNEL_ID)
-            if isinstance(fetched, discord.TextChannel):
-                return fetched
-        except Exception:
-            return None
+        fetched = await _fetch_and_cache_channel(INSTRUCTIONS_CHANNEL_ID)
+        if isinstance(fetched, discord.TextChannel):
+            return fetched
+        return None
 
     category = await get_payments_category(guild)
     if category:
         for ch in category.text_channels:
-            if ch.name.lower() == INSTRUCTIONS_CHANNEL_NAME.lower():
+            if ch.name.lower() == INSTRUCTIONS_CHANNEL_NAME_LOWER:
                 return ch
 
     for ch in guild.text_channels:
-        if ch.name.lower() == INSTRUCTIONS_CHANNEL_NAME.lower():
+        if ch.name.lower() == INSTRUCTIONS_CHANNEL_NAME_LOWER:
             return ch
     return None
 
@@ -179,6 +229,45 @@ def build_ticket_channel_name(user: discord.abc.User) -> str:
     base = "".join(ch for ch in base if ch.isalnum() or ch == "-")[:18] or "creator"
     short = str(user.id)[-4:]
     return f"pay-{base}-{short}"
+
+
+def build_welcome_embed(member: discord.Member) -> discord.Embed:
+    embed = discord.Embed(
+        title=f"{member.display_name} Welcome to the Rainbow Nutrients Affiliate Community",
+        description=(
+            f"{member.mention} {WELCOME_MESSAGE}\n\n"
+            "Start by introducing yourself, then head to the onboarding channel to learn how to "
+            "request your sample, explore content ideas, and access the tools to kick off your "
+            "Rainbow Nutrients journey."
+        ),
+        color=discord.Color.orange(),
+    )
+    embed.add_field(
+        name="Introduce Yourself",
+        value=f"Say hello in <#{INTRODUCTIONS_CHANNEL_ID}> so the team can meet you.",
+        inline=False,
+    )
+    embed.add_field(
+        name="Get Started",
+        value=(
+            f"Head over to <#{LETS_GET_STARTED_CHANNEL_ID}> to learn how to request your sample "
+            "and access the onboarding resources."
+        ),
+        inline=False,
+    )
+    embed.set_footer(text=f"Welcome to the server, {member.display_name}!")
+    embed.set_thumbnail(url=member.display_avatar.url)
+    if WELCOME_MEDIA_PATH.exists():
+        embed.set_image(url=f"attachment://{WELCOME_MEDIA_PATH.name}")
+    return embed
+
+
+async def _delete_channel_later(channel: discord.TextChannel, closer: discord.Member) -> None:
+    await asyncio.sleep(max(1, int(AUTO_DELETE_DELAY_SECONDS)))
+    try:
+        await channel.delete(reason=f"Payment ticket closed by {closer}")
+    except Exception:
+        pass
 
 
 # ========================== VIEWS ==========================
@@ -284,6 +373,7 @@ class PaymentsPanelView(discord.ui.View):
             return
 
         STATE["open_payment_ticket_by_user"][str(user.id)] = str(ticket_channel.id)
+        STATE["payment_ticket_creator_by_channel"][str(ticket_channel.id)] = str(user.id)
         _save_state(STATE)
 
         await interaction.response.send_message(
@@ -337,14 +427,10 @@ class PaymentTicketCloseView(discord.ui.View):
         except Exception:
             pass
 
-        creator_id_to_clear: Optional[str] = None
-        for uid, cid in list(STATE["open_payment_ticket_by_user"].items()):
-            if str(channel.id) == str(cid):
-                creator_id_to_clear = uid
-                break
+        creator_id_to_clear = STATE["payment_ticket_creator_by_channel"].pop(str(channel.id), None)
         if creator_id_to_clear:
             STATE["open_payment_ticket_by_user"].pop(creator_id_to_clear, None)
-            _save_state(STATE)
+        _save_state(STATE)
 
         await log_payment_event(
             interaction.guild,
@@ -357,11 +443,7 @@ class PaymentTicketCloseView(discord.ui.View):
             pass
 
         if AUTO_DELETE_CLOSED_TICKETS:
-            await asyncio.sleep(max(1, int(AUTO_DELETE_DELAY_SECONDS)))
-            try:
-                await channel.delete(reason=f"Payment ticket closed by {member}")
-            except Exception:
-                pass
+            asyncio.create_task(_delete_channel_later(channel, member))
         else:
             try:
                 await channel.set_permissions(interaction.guild.default_role, view_channel=False)
@@ -423,14 +505,21 @@ async def payments_setup_error(interaction: discord.Interaction, error: app_comm
 # ========================== EVENTS ==========================
 @bot.event
 async def on_ready():
-    bot.tree.add_command(payments_group)
+    global _payments_group_registered, _views_registered
+
+    if not _payments_group_registered:
+        bot.tree.add_command(payments_group)
+        _payments_group_registered = True
+
+    if not _views_registered:
+        bot.add_view(PaymentsPanelView())
+        bot.add_view(PaymentTicketCloseView())
+        _views_registered = True
+
     try:
         await bot.tree.sync()
     except Exception:
         pass
-
-    bot.add_view(PaymentsPanelView())
-    bot.add_view(PaymentTicketCloseView())
 
     print(f"Logged in as {bot.user} (id {bot.user.id})")
 
@@ -439,17 +528,18 @@ async def on_ready():
 async def on_member_join(member: discord.Member):
     if member.bot:
         return
-    channel = member.guild.get_channel(WELCOME_CHANNEL_ID)
+    channel = _get_cached_channel(member.guild, WELCOME_CHANNEL_ID)
     if channel is None:
-        try:
-            fetched = await bot.fetch_channel(WELCOME_CHANNEL_ID)
-            if isinstance(fetched, discord.TextChannel):
-                channel = fetched
-        except Exception:
-            return
+        channel = await _fetch_and_cache_channel(WELCOME_CHANNEL_ID)
     if isinstance(channel, discord.TextChannel):
         try:
-            await channel.send(WELCOME_MESSAGE)
+            files = []
+            if WELCOME_MEDIA_PATH.exists():
+                files.append(discord.File(WELCOME_MEDIA_PATH, filename=WELCOME_MEDIA_PATH.name))
+            await channel.send(
+                embed=build_welcome_embed(member),
+                files=files,
+            )
         except Exception:
             pass
 
