@@ -1,13 +1,17 @@
 import os
 import json
 import asyncio
+import random
 from pathlib import Path
 from typing import Optional, List, Dict
+from itertools import cycle
 
 import discord
 from discord.ext import commands
 from discord import app_commands
 from dotenv import load_dotenv
+
+from welcome_wave_gifs import WELCOME_WAVE_GIF_URLS
 
 # ========================== CONFIG (EDIT THESE) ==========================
 # Optional: welcome feature
@@ -46,6 +50,14 @@ WELCOME_MESSAGE = (
     "We are excited to have you here. Welcome to the team behind the number one "
     "Hair Growth and Hair Care brand in the USA."
 )
+WELCOME_WAVE_LINES = [
+    "The welcome committee has officially clocked in.",
+    "Fresh hellos delivered with zero channel chaos.",
+    "A Rainbow wave just landed right on cue.",
+    "Consider this the polished version of shouting welcome across the room.",
+    "Another hello added to the guest list without making a mess.",
+    "Certified friendly. Mildly dramatic. Very on-brand.",
+]
 
 PAYMENTS_PANEL_MESSAGE = (
     "**Payments Instructions**\n\n"
@@ -85,6 +97,9 @@ def _default_state() -> dict:
         "payments_panel_message_id": 0,
         "open_payment_ticket_by_user": {},
         "payment_ticket_creator_by_channel": {},
+        "welcome_member_by_message": {},
+        "welcome_wavers_by_message": {},
+        "welcome_wave_reply_by_message": {},
     }
 
 
@@ -100,6 +115,19 @@ def _normalize_state(data: dict) -> dict:
         str(channel_id): str(user_id)
         for channel_id, user_id in state.get("payment_ticket_creator_by_channel", {}).items()
     }
+    welcome_member_by_message = {
+        str(message_id): str(member_id)
+        for message_id, member_id in state.get("welcome_member_by_message", {}).items()
+    }
+    welcome_wavers_by_message = {
+        str(message_id): sorted({str(user_id) for user_id in user_ids})
+        for message_id, user_ids in state.get("welcome_wavers_by_message", {}).items()
+        if isinstance(user_ids, list)
+    }
+    welcome_wave_reply_by_message = {
+        str(message_id): str(reply_id)
+        for message_id, reply_id in state.get("welcome_wave_reply_by_message", {}).items()
+    }
 
     if not creator_by_channel:
         creator_by_channel = {channel_id: user_id for user_id, channel_id in open_by_user.items()}
@@ -107,6 +135,9 @@ def _normalize_state(data: dict) -> dict:
     state["payments_panel_message_id"] = int(state.get("payments_panel_message_id") or 0)
     state["open_payment_ticket_by_user"] = open_by_user
     state["payment_ticket_creator_by_channel"] = creator_by_channel
+    state["welcome_member_by_message"] = welcome_member_by_message
+    state["welcome_wavers_by_message"] = welcome_wavers_by_message
+    state["welcome_wave_reply_by_message"] = welcome_wave_reply_by_message
     return state
 
 
@@ -135,6 +166,7 @@ def _save_state(state: dict) -> None:
 
 
 STATE = _load_state()
+_welcome_wave_line_cycle = cycle(WELCOME_WAVE_LINES)
 PAYMENTS_CATEGORY_NAME_LOWER = PAYMENTS_CATEGORY_NAME.lower()
 INSTRUCTIONS_CHANNEL_NAME_LOWER = INSTRUCTIONS_CHANNEL_NAME.lower()
 _channel_cache: Dict[int, discord.abc.GuildChannel] = {}
@@ -260,6 +292,123 @@ def build_welcome_embed(member: discord.Member) -> discord.Embed:
     if WELCOME_MEDIA_PATH.exists():
         embed.set_image(url=f"attachment://{WELCOME_MEDIA_PATH.name}")
     return embed
+
+
+def build_welcome_wave_embed(greeter: discord.Member, newcomer: discord.Member) -> discord.Embed:
+    embed = discord.Embed(
+        description=f"{greeter.mention} waves hello to {newcomer.mention}.",
+        color=discord.Color.gold(),
+    )
+    embed.set_author(
+        name=f"{greeter.display_name} sent a welcome wave",
+        icon_url=greeter.display_avatar.url,
+    )
+    embed.add_field(name="Signal Boost", value=next(_welcome_wave_line_cycle), inline=False)
+    embed.set_footer(text=f"Welcome aboard, {newcomer.display_name}.")
+    if WELCOME_WAVE_GIF_URLS:
+        embed.set_image(url=random.choice(WELCOME_WAVE_GIF_URLS))
+    return embed
+
+
+def build_welcome_button_label(display_name: str) -> str:
+    safe_name = " ".join(display_name.split()) or "them"
+    label = f'Welcome "{safe_name}" into the server'
+    return label[:80]
+
+
+def _record_welcome_message(message_id: int, member_id: int) -> None:
+    message_key = str(message_id)
+    STATE["welcome_member_by_message"][message_key] = str(member_id)
+    STATE["welcome_wavers_by_message"][message_key] = []
+    STATE["welcome_wave_reply_by_message"].pop(message_key, None)
+    _save_state(STATE)
+
+
+def _cleanup_welcome_state(message_id: int) -> None:
+    message_key = str(message_id)
+    STATE["welcome_member_by_message"].pop(message_key, None)
+    STATE["welcome_wavers_by_message"].pop(message_key, None)
+    STATE["welcome_wave_reply_by_message"].pop(message_key, None)
+    _save_state(STATE)
+
+
+async def _resolve_newcomer(guild: discord.Guild, message_id: int) -> Optional[discord.Member]:
+    member_id = STATE["welcome_member_by_message"].get(str(message_id))
+    if not member_id:
+        return None
+
+    member = guild.get_member(int(member_id))
+    if member is not None:
+        return member
+
+    try:
+        return await guild.fetch_member(int(member_id))
+    except Exception:
+        return None
+
+
+async def send_welcome_wave(interaction: discord.Interaction) -> None:
+    if not interaction.guild or not interaction.channel or not interaction.message:
+        await interaction.response.send_message("This wave only works in the server welcome post.", ephemeral=True)
+        return
+
+    greeter = interaction.user
+    if not isinstance(greeter, discord.Member):
+        greeter = interaction.guild.get_member(interaction.user.id)
+    if not isinstance(greeter, discord.Member):
+        await interaction.response.send_message("I could not verify your server membership.", ephemeral=True)
+        return
+
+    welcome_message_id = interaction.message.id
+    newcomer = await _resolve_newcomer(interaction.guild, welcome_message_id)
+    if newcomer is None:
+        _cleanup_welcome_state(welcome_message_id)
+        await interaction.response.send_message("This welcome post is no longer active.", ephemeral=True)
+        return
+
+    if greeter.id == newcomer.id:
+        await interaction.response.send_message("You are already starring in this welcome post.", ephemeral=True)
+        return
+
+    message_key = str(welcome_message_id)
+    waved_user_ids = STATE["welcome_wavers_by_message"].setdefault(message_key, [])
+    greeter_id = str(greeter.id)
+    if greeter_id in waved_user_ids:
+        await interaction.response.send_message(
+            f"You already waved at {newcomer.display_name}.",
+            ephemeral=True,
+        )
+        return
+
+    previous_reply_id = STATE["welcome_wave_reply_by_message"].get(message_key)
+    if previous_reply_id and isinstance(interaction.channel, discord.TextChannel):
+        try:
+            previous_reply = await interaction.channel.fetch_message(int(previous_reply_id))
+            await previous_reply.delete()
+        except Exception:
+            pass
+
+    if not isinstance(interaction.channel, discord.TextChannel):
+        await interaction.response.send_message("This wave only works in a text channel.", ephemeral=True)
+        return
+
+    try:
+        await interaction.response.defer()
+        reply_message = await interaction.channel.send(
+            embed=build_welcome_wave_embed(greeter, newcomer),
+            reference=interaction.message.to_reference(fail_if_not_exists=False),
+            mention_author=False,
+        )
+    except Exception:
+        if not interaction.response.is_done():
+            await interaction.response.send_message("I could not send the welcome wave.", ephemeral=True)
+        else:
+            await interaction.followup.send("I could not send the welcome wave.", ephemeral=True)
+        return
+
+    waved_user_ids.append(greeter_id)
+    STATE["welcome_wave_reply_by_message"][message_key] = str(reply_message.id)
+    _save_state(STATE)
 
 
 async def _delete_channel_later(channel: discord.TextChannel, closer: discord.Member) -> None:
@@ -395,6 +544,22 @@ class PaymentsPanelView(discord.ui.View):
         )
 
 
+class WelcomeWaveView(discord.ui.View):
+    def __init__(self, newcomer_name: str = "them"):
+        super().__init__(timeout=None)
+        button = discord.ui.Button(
+            label=build_welcome_button_label(newcomer_name),
+            style=discord.ButtonStyle.secondary,
+            custom_id="rn_welcome_wave",
+            emoji="\N{WAVING HAND SIGN}",
+        )
+        button.callback = self.wave_hello
+        self.add_item(button)
+
+    async def wave_hello(self, interaction: discord.Interaction):
+        await send_welcome_wave(interaction)
+
+
 class PaymentTicketCloseView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
@@ -514,6 +679,7 @@ async def on_ready():
     if not _views_registered:
         bot.add_view(PaymentsPanelView())
         bot.add_view(PaymentTicketCloseView())
+        bot.add_view(WelcomeWaveView())
         _views_registered = True
 
     try:
@@ -536,10 +702,12 @@ async def on_member_join(member: discord.Member):
             files = []
             if WELCOME_MEDIA_PATH.exists():
                 files.append(discord.File(WELCOME_MEDIA_PATH, filename=WELCOME_MEDIA_PATH.name))
-            await channel.send(
+            welcome_message = await channel.send(
                 embed=build_welcome_embed(member),
                 files=files,
+                view=WelcomeWaveView(member.display_name),
             )
+            _record_welcome_message(welcome_message.id, member.id)
         except Exception:
             pass
 
