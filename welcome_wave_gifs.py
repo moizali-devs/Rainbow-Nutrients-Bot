@@ -14,6 +14,9 @@ WELCOME_WAVE_GIF_URLS = [
     "https://media4.giphy.com/media/v1.Y2lkPTc5MGI3NjExNnR4ZjE3cnU1NnM2M3RncXF1b2luMmVmaXRsd2ptam4ybXRqcTJvbyZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/ASd0Ukj0y3qMM/giphy.gif",
     "https://media0.giphy.com/media/v1.Y2lkPTc5MGI3NjExdTFhNzlpemh5enUzcmZkNzZraG1pcm14MDVmdHd3dDl4NWdoZzRvYiZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/FA77mwaxV74SA/giphy.gif",
     "https://media.giphy.com/media/ASd0Ukj0y3qMM/giphy.gif",
-    "https://media.giphy.com/media/26ufdipQqU2lhNA4g/giphy.gif",
+    "https://media2.giphy.com/media/v1.Y2lkPTc5MGI3NjExODhwazhmd2FrYWt2d2pqYWNuaXVyZ3dvb3cyOHp2NzZjczdlMjVqdiZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/3orieQHmkjxSiLGC08/giphy.gif",
+    "https://media1.giphy.com/media/v1.Y2lkPTc5MGI3NjExdWxyNWludnhzNmRxa2o0dWI4ZjdmY3c5Z25jYzByczdleXFtMW5wMyZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/eoVusT7Pi9ODe/giphy.gif",
+    "https://media3.giphy.com/media/v1.Y2lkPTc5MGI3NjExZ3NkbWVtMXpyMTliZDVhZ21tZHZna3Nua2E5MDM1ajBkMW5xeWUwayZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/6yU7IF9L3950A/giphy.gif",
+
     "https://media.giphy.com/media/l4FGpP4lxGGgK5CBW/giphy.gif",
 ]
