@@ -17,7 +17,28 @@ WELCOME_CHANNEL_ID = 1356730364566962454
 LETS_GET_STARTED_CHANNEL_ID = 1356730364566962455
 INTRODUCTIONS_CHANNEL_ID = 1433865371080986687
 
+# New channel onboarding
+TAP_CATEGORY_ID = 1356730365582250139
+
 WELCOME_MEDIA_PATH = Path("Welcome.gif")
+
+TAP_ONBOARDING_MESSAGE = """\
+Hello
+
+How to join our Agency Campaign (TAP):
+  -  Click the link below on your mobile phone to open the campaign in TikTok.
+   - You will see the products with our exclusive 30% commission rate.
+   - Tap "Add" or "Add All" to pull them into your showcase.
+    - ⚠️ IMPORTANT: You might see a "Get Sample" button. Please ignore it! Since you already have the product, you just need to click "Add" so the 30% rate attaches to your account.
+    - Once added: When you post your next video, make sure to tag the new version of the product from your showcase to ensure the 30% tracks! and remove remove the old version of the product.
+
+https://affiliate-us.tiktok.com/api/v1/share/AJILvGDutCYO
+
+Regarding Growi:
+Here is the growi link, This allows us to track your posts and keep everything structured. DM me directly if you have any questions regarding growi.
+
+https://growi.io/o/rainbow-nutrients-ff79fb6d/c/12782?language=en&method=username\
+"""
 
 # ========================== MESSAGES ==========================
 WELCOME_MESSAGE = (
@@ -211,6 +232,18 @@ async def on_ready():
         pass
 
     print(f"Logged in as {bot.user} (id {bot.user.id})")
+
+
+@bot.event
+async def on_guild_channel_create(channel: discord.abc.GuildChannel):
+    if not isinstance(channel, discord.TextChannel):
+        return
+    if channel.category_id != TAP_CATEGORY_ID:
+        return
+    try:
+        await channel.send(TAP_ONBOARDING_MESSAGE)
+    except Exception:
+        pass
 
 
 @bot.event
