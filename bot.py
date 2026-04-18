@@ -1,3 +1,4 @@
+import asyncio
 import os
 import random
 import re
@@ -8,6 +9,8 @@ from itertools import cycle
 import discord
 from discord.ext import commands
 from dotenv import load_dotenv
+import gspread
+from google.oauth2.service_account import Credentials
 
 from welcome_wave_gifs import WELCOME_WAVE_GIF_URLS
 
@@ -19,6 +22,11 @@ INTRODUCTIONS_CHANNEL_ID = 1433865371080986687
 
 # New channel onboarding
 TAP_CATEGORY_ID = 1356730365582250139
+
+# Payments panel
+PAYMENTS_PANEL_CHANNEL_ID = 1495145808528543935
+GOOGLE_CREDENTIALS_FILE = "google_credentials.json"
+GOOGLE_SHEET_TAB = "Payments"  # name of the tab in the sheet
 
 WELCOME_MEDIA_PATH = Path("Welcome.gif")
 
@@ -40,6 +48,11 @@ Here is the growi link, This allows us to track your posts and keep everything s
 https://growi.io/o/rainbow-nutrients-ff79fb6d/c/12782?language=en&method=username\
 """
 
+# ========================== SETUP ==========================
+load_dotenv()
+TOKEN = os.getenv("DISCORD_TOKEN")
+GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID")
+
 # ========================== MESSAGES ==========================
 WELCOME_MESSAGE = (
     "We are excited to have you here. Welcome to the team behind the number one "
@@ -54,10 +67,6 @@ WELCOME_WAVE_LINES = [
     "Certified friendly. Mildly dramatic. Very on-brand.",
 ]
 
-# ========================== SETUP ==========================
-load_dotenv()
-TOKEN = os.getenv("DISCORD_TOKEN")
-
 intents = discord.Intents.default()
 intents.guilds = True
 intents.members = True
@@ -68,6 +77,15 @@ bot = commands.Bot(command_prefix="!", intents=intents)
 _welcome_wave_line_cycle = cycle(WELCOME_WAVE_LINES)
 _channel_cache: Dict[int, discord.abc.GuildChannel] = {}
 _views_registered = False
+
+# ========================== GOOGLE SHEETS ==========================
+
+def get_sheet():
+    scopes = ["https://www.googleapis.com/auth/spreadsheets"]
+    creds = Credentials.from_service_account_file(GOOGLE_CREDENTIALS_FILE, scopes=scopes)
+    client = gspread.authorize(creds)
+    return client.open_by_key(GOOGLE_SHEET_ID).worksheet(GOOGLE_SHEET_TAB)
+
 
 # ========================== HELPERS ==========================
 
@@ -201,6 +219,38 @@ async def send_welcome_wave(interaction: discord.Interaction) -> None:
 
 
 # ========================== VIEWS ==========================
+class PaymentFormModal(discord.ui.Modal, title="Submit Payment Entry"):
+    name = discord.ui.TextInput(label="Name", placeholder="Full name of the affiliate")
+    retainer_link = discord.ui.TextInput(label="Retainer Link", placeholder="https://...")
+    notes = discord.ui.TextInput(label="Notes", style=discord.TextStyle.paragraph, required=False)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        from datetime import datetime, timezone
+        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        try:
+            sheet = get_sheet()
+            sheet.append_row([timestamp, str(self.name), str(self.retainer_link), str(self.notes)])
+            msg = await interaction.followup.send("Entry added to the sheet.", ephemeral=True)
+            await asyncio.sleep(10)
+            await msg.delete()
+        except Exception as e:
+            await interaction.followup.send(f"Failed to save: {e}", ephemeral=True)
+
+
+class PaymentPanelView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Submit Payment Entry", style=discord.ButtonStyle.primary,
+                       custom_id="rn_payment_entry", emoji="💳")
+    async def open_form(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Staff only.", ephemeral=True)
+            return
+        await interaction.response.send_modal(PaymentFormModal())
+
+
 class WelcomeWaveView(discord.ui.View):
     def __init__(self, newcomer_name: str = "them"):
         super().__init__(timeout=None)
@@ -224,9 +274,14 @@ async def on_ready():
 
     if not _views_registered:
         bot.add_view(WelcomeWaveView())
+        bot.add_view(PaymentPanelView())
         _views_registered = True
 
     try:
+        guild = discord.Object(id=1356730364566962449)
+        bot.tree.copy_global_to(guild=guild)
+        await bot.tree.sync(guild=guild)
+        bot.tree.clear_commands(guild=None)
         await bot.tree.sync()
     except Exception:
         pass
@@ -265,6 +320,23 @@ async def on_member_join(member: discord.Member):
             )
         except Exception:
             pass
+
+
+# ========================== COMMANDS ==========================
+@bot.tree.command(name="payments_setup", description="Post the payment entry panel (admin only)")
+@discord.app_commands.checks.has_permissions(administrator=True)
+async def payments_setup(interaction: discord.Interaction):
+    channel = bot.get_channel(PAYMENTS_PANEL_CHANNEL_ID)
+    if not isinstance(channel, discord.TextChannel):
+        await interaction.response.send_message("Panel channel not found.", ephemeral=True)
+        return
+    embed = discord.Embed(
+        title="Payment Entry",
+        description="Click the button below to log a new payment entry to Google Sheets.",
+        color=discord.Color.green(),
+    )
+    await channel.send(embed=embed, view=PaymentPanelView())
+    await interaction.response.send_message("Panel posted.", ephemeral=True)
 
 
 # ========================== MAIN ==========================

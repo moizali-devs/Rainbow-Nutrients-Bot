@@ -180,3 +180,4 @@ cython_debug/
 rn_state.json
 .cursorignore
 .cursorindexingignore
+google_credentials.json
