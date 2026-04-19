@@ -77,14 +77,25 @@ bot = commands.Bot(command_prefix="!", intents=intents)
 _welcome_wave_line_cycle = cycle(WELCOME_WAVE_LINES)
 _channel_cache: Dict[int, discord.abc.GuildChannel] = {}
 _views_registered = False
+_commands_synced = False
+_sheet = None
 
 # ========================== GOOGLE SHEETS ==========================
 
 def get_sheet():
+    global _sheet
+    if _sheet is not None:
+        return _sheet
     scopes = ["https://www.googleapis.com/auth/spreadsheets"]
     creds = Credentials.from_service_account_file(GOOGLE_CREDENTIALS_FILE, scopes=scopes)
     client = gspread.authorize(creds)
-    return client.open_by_key(GOOGLE_SHEET_ID).worksheet(GOOGLE_SHEET_TAB)
+    _sheet = client.open_by_key(GOOGLE_SHEET_ID).worksheet(GOOGLE_SHEET_TAB)
+    return _sheet
+
+
+def append_payment_row(timestamp: str, name: str, retainer_link: str, notes: str) -> None:
+    sheet = get_sheet()
+    sheet.append_row([timestamp, name, retainer_link, notes])
 
 
 # ========================== HELPERS ==========================
@@ -229,8 +240,13 @@ class PaymentFormModal(discord.ui.Modal, title="Submit Payment Entry"):
         from datetime import datetime, timezone
         timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         try:
-            sheet = get_sheet()
-            sheet.append_row([timestamp, str(self.name), str(self.retainer_link), str(self.notes)])
+            await asyncio.to_thread(
+                append_payment_row,
+                timestamp,
+                str(self.name),
+                str(self.retainer_link),
+                str(self.notes),
+            )
             msg = await interaction.followup.send("Entry added to the sheet.", ephemeral=True)
             await asyncio.sleep(10)
             await msg.delete()
@@ -270,21 +286,23 @@ class WelcomeWaveView(discord.ui.View):
 # ========================== EVENTS ==========================
 @bot.event
 async def on_ready():
-    global _views_registered
+    global _views_registered, _commands_synced
 
     if not _views_registered:
         bot.add_view(WelcomeWaveView())
         bot.add_view(PaymentPanelView())
         _views_registered = True
 
-    try:
-        guild = discord.Object(id=1356730364566962449)
-        bot.tree.copy_global_to(guild=guild)
-        await bot.tree.sync(guild=guild)
-        bot.tree.clear_commands(guild=None)
-        await bot.tree.sync()
-    except Exception:
-        pass
+    if not _commands_synced:
+        try:
+            guild = discord.Object(id=1356730364566962449)
+            bot.tree.copy_global_to(guild=guild)
+            await bot.tree.sync(guild=guild)
+            bot.tree.clear_commands(guild=None)
+            await bot.tree.sync()
+            _commands_synced = True
+        except Exception:
+            pass
 
     print(f"Logged in as {bot.user} (id {bot.user.id})")
 
