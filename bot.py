@@ -40,7 +40,7 @@ How to join our Agency Campaign (TAP):
     - ⚠️ IMPORTANT: You might see a "Get Sample" button. Please ignore it! Since you already have the product, you just need to click "Add" so the 30% rate attaches to your account.
     - Once added: When you post your next video, make sure to tag the new version of the product from your showcase to ensure the 30% tracks! and remove remove the old version of the product.
 
-https://affiliate-us.tiktok.com/api/v1/share/AJILvGDutCYO
+https://affiliate-us.tiktok.com/api/v1/share/AJgC16wQvlxb
 
 Regarding Growi:
 Here is the growi link, This allows us to track your posts and keep everything structured. DM me directly if you have any questions regarding growi.
