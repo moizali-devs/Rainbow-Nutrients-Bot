@@ -34,18 +34,21 @@ TAP_ONBOARDING_MESSAGE = """\
 Hello
 
 How to join our Agency Campaign (TAP):
-  -  Click the link below on your mobile phone to open the campaign in TikTok.
-   - You will see the products with our exclusive 30% commission rate.
-   - Tap "Add" or "Add All" to pull them into your showcase.
-    - ⚠️ IMPORTANT: You might see a "Get Sample" button. Please ignore it! Since you already have the product, you just need to click "Add" so the 30% rate attaches to your account.
-    - Once added: When you post your next video, make sure to tag the new version of the product from your showcase to ensure the 30% tracks! and remove remove the old version of the product.
+
+Click the link below on your mobile phone to open the campaign in TikTok.
+You will see the products with our exclusive 30% commission rate.
+Tap "Add" or "Add All" to pull them into your showcase.
+⚠️ IMPORTANT: You might see a "Get Sample" button. Please ignore it! Since you already have the product, you just need to click "Add" so the 30% rate attaches to your account.
+Once added: When you post your next video, make sure to tag the new version of the product from your showcase to ensure the 30% tracks! and remove the old version of the product.
 
 https://affiliate-us.tiktok.com/api/v1/share/AJgC16wQvlxb
 
 Regarding Growi:
 Here is the growi link, This allows us to track your posts and keep everything structured. DM me directly if you have any questions regarding growi.
 
-https://growi.io/o/rainbow-nutrients-ff79fb6d/c/12782?language=en&method=username\
+https://growi.io/o/rainbow-nutrients-ff79fb6d/c/12782?language=en&method=username
+
+welcome in - glad to have you here!\
 """
 
 # ========================== SETUP ==========================
