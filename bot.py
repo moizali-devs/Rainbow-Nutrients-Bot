@@ -13,6 +13,7 @@ import gspread
 from google.oauth2.service_account import Credentials
 
 from welcome_wave_gifs import WELCOME_WAVE_GIF_URLS
+from tickets import create_ticket, tickets_enabled
 
 # ========================== CONFIG (EDIT THESE) ==========================
 # Optional: welcome feature
@@ -326,6 +327,13 @@ async def on_guild_channel_create(channel: discord.abc.GuildChannel):
 async def on_member_join(member: discord.Member):
     if member.bot:
         return
+    # Private onboarding channel; a failure here never blocks the public welcome.
+    if tickets_enabled():
+        try:
+            ticket = await create_ticket(member)
+            print(f"Ticket ready for {member.name}: #{ticket.name}")
+        except Exception as exc:
+            print(f"Failed to create ticket for {member.name}: {exc!r}")
     channel = _get_cached_channel(member.guild, WELCOME_CHANNEL_ID)
     if channel is None:
         channel = await _fetch_and_cache_channel(WELCOME_CHANNEL_ID)
