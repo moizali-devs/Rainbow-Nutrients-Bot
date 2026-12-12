@@ -331,9 +331,9 @@ async def on_member_join(member: discord.Member):
     if tickets_enabled():
         try:
             ticket = await create_ticket(member)
-            print(f"Ticket ready for {member.name}: #{ticket.name}")
+            print(f"Ticket ready for {member.name}: #{ticket.name}", flush=True)
         except Exception as exc:
-            print(f"Failed to create ticket for {member.name}: {exc!r}")
+            print(f"Failed to create ticket for {member.name}: {exc!r}", flush=True)
     channel = _get_cached_channel(member.guild, WELCOME_CHANNEL_ID)
     if channel is None:
         channel = await _fetch_and_cache_channel(WELCOME_CHANNEL_ID)
