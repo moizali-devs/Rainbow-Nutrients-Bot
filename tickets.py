@@ -10,7 +10,7 @@ Turn off with TICKETS_ENABLED=false in .env, then restart the service.
 
 import os
 import re
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import discord
 
@@ -70,23 +70,49 @@ def topic_for(member: discord.Member) -> str:
     return f"Onboarding ticket for {member.name} (ID: {member.id})"
 
 
-async def get_or_create_category(guild: discord.Guild) -> discord.CategoryChannel:
-    wanted = TICKET_CATEGORY_NAME.lower()
+# Discord allows 50 channels per category, so when one is full the next ticket goes
+# into "Creator Onboarding 2", then 3, and so on.
+CATEGORY_MAX_CHANNELS = 50
+
+
+def _category_number(name: str) -> Optional[int]:
+    base = TICKET_CATEGORY_NAME.lower()
+    n = name.lower()
+    if n == base:
+        return 1
+    m = re.match(r"^(.*) (\d+)$", n)
+    return int(m.group(2)) if m and m.group(1) == base else None
+
+
+def onboarding_categories(guild: discord.Guild) -> List[Tuple[int, discord.CategoryChannel]]:
+    found = []
     for category in guild.categories:
-        if category.name.lower() == wanted:
+        number = _category_number(category.name)
+        if number is not None:
+            found.append((number, category))
+    return sorted(found, key=lambda pair: pair[0])
+
+
+async def get_category_with_room(guild: discord.Guild) -> discord.CategoryChannel:
+    categories = onboarding_categories(guild)
+    for _, category in categories:
+        if len(category.channels) < CATEGORY_MAX_CHANNELS:
             return category
+    number = categories[-1][0] + 1 if categories else 1
+    name = TICKET_CATEGORY_NAME if number == 1 else f"{TICKET_CATEGORY_NAME} {number}"
     return await guild.create_category(
-        TICKET_CATEGORY_NAME,
+        name,
         overwrites={guild.default_role: discord.PermissionOverwrite(view_channel=False)},
         reason="Onboarding ticket category",
     )
 
 
-def find_existing(category: discord.CategoryChannel, member: discord.Member) -> Optional[discord.TextChannel]:
+def find_existing(guild: discord.Guild, member: discord.Member) -> Optional[discord.TextChannel]:
     marker = f"(ID: {member.id})"
-    for channel in category.text_channels:
-        if channel.topic and marker in channel.topic:
-            return channel
+    for _, category in onboarding_categories(guild):
+        for channel in category.text_channels:
+            if channel.topic and marker in channel.topic:
+                return channel
     return None
 
 
@@ -105,11 +131,11 @@ def build_messages(member: discord.Member):
 
 async def create_ticket(member: discord.Member) -> discord.TextChannel:
     guild = member.guild
-    category = await get_or_create_category(guild)
-
-    existing = find_existing(category, member)
+    existing = find_existing(guild, member)
     if existing is not None:
         return existing
+
+    category = await get_category_with_room(guild)
 
     overwrites = {
         guild.default_role: discord.PermissionOverwrite(view_channel=False),
